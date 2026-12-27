@@ -63,12 +63,12 @@ impl QuiltVM {
         Self::default()
     }
 
-    /// Opcode 1: BIND
+    /// Opcode 1: BIND. Binding a name again replaces its value.
     pub fn bind(&mut self, name: &str, value: serde_json::Value) -> &Cell {
         let cell = Cell {
             name: name.to_string(),
             value,
-            immutable: true,
+            immutable: false,
         };
         self.cells.insert(name.to_string(), cell);
         self.cells.get(name).unwrap()
@@ -84,7 +84,7 @@ impl QuiltVM {
         });
     }
 
-    /// Opcode 3: EFFECT
+    /// Opcode 3: EFFECT. Records the two names; nothing is run or undone.
     pub fn effect(&mut self, target: &str, forward: &str, inverse: &str) {
         self.effects.push(EffectRecord {
             target: target.to_string(),
@@ -102,13 +102,16 @@ impl QuiltVM {
         self.cells.get(target)
     }
 
-    /// Opcode 5: TICK
-    pub fn tick(&mut self, dt: f64) {
-        self.time += dt;
-        self.ticks.push(TickRecord {
-            dt,
-            time: self.time,
-        });
+    /// Opcode 5: TICK. Returns false, and changes nothing, unless `dt` is zero
+    /// or more and the new time is finite.
+    pub fn tick(&mut self, dt: f64) -> bool {
+        let time = self.time + dt;
+        if dt.is_nan() || dt < 0.0 || !time.is_finite() {
+            return false;
+        }
+        self.time = time;
+        self.ticks.push(TickRecord { dt, time });
+        true
     }
 
     pub fn stats(&self) -> serde_json::Value {
@@ -132,6 +135,12 @@ impl QuiltVM {
                 m.entry(l.a.as_str()).or_default().push(l.b.as_str());
                 m
             });
+        // An unknown name reaches nothing, not even itself.
+        if !self.cells.contains_key(start)
+            && !self.links.iter().any(|l| l.a == start || l.b == start)
+        {
+            return Vec::new();
+        }
         let mut seen = BTreeSet::new();
         let mut stack = vec![start];
         while let Some(cur) = stack.pop() {
@@ -209,9 +218,19 @@ mod tests {
 // === WASM bindings ===
 
 #[cfg(all(target_arch = "wasm32", feature = "wasm"))]
+pub use wasm_bindings::WasmQuiltVM;
+
+#[cfg(all(target_arch = "wasm32", feature = "wasm"))]
 mod wasm_bindings {
     use super::*;
     use wasm_bindgen::prelude::*;
+
+    /// Plain objects and arrays, not `Map`s.
+    fn to_js<T: Serialize>(value: &T) -> JsValue {
+        value
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .unwrap_or(JsValue::NULL)
+    }
 
     #[wasm_bindgen]
     pub struct WasmQuiltVM(QuiltVM);
@@ -219,13 +238,19 @@ mod wasm_bindings {
     #[wasm_bindgen]
     impl WasmQuiltVM {
         #[wasm_bindgen(constructor)]
+        #[allow(clippy::new_without_default)]
         pub fn new() -> Self {
             Self(QuiltVM::new())
         }
 
         #[wasm_bindgen]
         pub fn bind(&mut self, name: &str, value: JsValue) -> Result<(), JsValue> {
+            let value_is_non_finite = value.as_f64().is_some_and(|x| !x.is_finite());
             let v: serde_json::Value = serde_wasm_bindgen::from_value(value)?;
+            // NaN and infinity would be stored as null.
+            if value_is_non_finite {
+                return Err(JsValue::from_str("value is not a finite number"));
+            }
             self.0.bind(name, v);
             Ok(())
         }
@@ -243,19 +268,17 @@ mod wasm_bindings {
         #[wasm_bindgen]
         pub fn view(&mut self, target: &str, viewer: &str) -> JsValue {
             match self.0.view(target, viewer) {
-                Some(c) => serde_wasm_bindgen::to_value(&c.value).unwrap(),
+                Some(c) => to_js(&c.value),
                 None => JsValue::NULL,
             }
         }
 
         #[wasm_bindgen]
-        pub fn tick(&mut self, dt: f64) {
-            self.0.tick(dt);
+        pub fn tick(&mut self, dt: f64) -> bool {
+            self.0.tick(dt)
         }
 
-        /// Direct clock readback. stats() can't carry `time` to JS until the
-        /// serde-wasm-bindgen object-serialization bug is fixed (it returns
-        /// empty objects), so scalar getters are the honest path.
+        /// The clock.
         #[wasm_bindgen]
         pub fn time(&self) -> f64 {
             self.0.time
@@ -263,7 +286,7 @@ mod wasm_bindings {
 
         #[wasm_bindgen]
         pub fn stats(&self) -> JsValue {
-            serde_wasm_bindgen::to_value(&self.0.stats()).unwrap()
+            to_js(&self.0.stats())
         }
 
         #[wasm_bindgen]
@@ -276,7 +299,7 @@ mod wasm_bindings {
                     Some(relation)
                 },
             );
-            serde_wasm_bindgen::to_value(&r).unwrap()
+            to_js(&r)
         }
     }
 }

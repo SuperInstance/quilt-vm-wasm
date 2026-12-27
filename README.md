@@ -19,7 +19,7 @@ Skip everything below the **TL;DR** and just do this:
 ```bash
 git clone https://github.com/SuperInstance/quilt-vm-wasm
 cd quilt-vm-wasm
-wasm-pack build --target web
+wasm-pack build --target web --out-dir www
 python3 -m http.server 8000 --directory www
 # open http://localhost:8000
 ```
@@ -51,7 +51,7 @@ This repo gives you **5 words** that work on that graph:
 |------|--------------|---------------------|---------------|--------------------|
 | **BIND** | Make a thing | a cell | a character | a tensor |
 | **LINK** | Connect two things | a formula | a sword | a weight |
-| **EFFECT** | Change it, with an undo | paste, with undo | an attack, with parry | a gradient step |
+| **EFFECT** | Name a change and its undo | paste, with undo | an attack, with parry | a gradient step |
 | **VIEW** | Read it from somewhere | =A1 in a formula | a perception check | a forward pass |
 | **TICK** | Advance time | recalculate | end the round | step the optimizer |
 
@@ -73,7 +73,7 @@ That's it. Five opcodes cover that sentence.
 - **BIND** = the function (a thing with a value)
 - **LINK** = the context (the function's inputs, expressed
   as typed references)
-- **EFFECT** = the inverse (an undo for every change)
+- **EFFECT** = the inverse (a change and the name of its undo)
 - **VIEW** = the projection (who sees what, and how)
 - **TICK** = the clock (advance time, one step at a time)
 
@@ -129,27 +129,14 @@ Look at the diagram. Five opcodes:
    it a **foreign key**.
 
 3. **EFFECT** draws a *two-headed* arrow. The forward
-   head does the change. The inverse head undoes it.
-   This is **the secret sauce**. Every change in the
-   substrate is reversible. So `paste` has `undo`.
-   `attack` has `parry`. `gradient step` has
-   `gradient descent on the previous step`. **You can
-   always go back.** That's what makes the substrate
-   safe. It also makes it **transactional** — and a
-   spreadsheet that can undo is a *database*; a database
-   that can undo is a *version control system*; a
-   version control system that can branch is *git*.
+   head names a change. The inverse head names its undo.
+   In this crate the VM **records** the two names. It does
+   not run or reverse anything; your code does that.
 
 4. **VIEW** is a magnifying glass over a dot. Who is
    looking? What do they see? `VIEW("bathy:0",
-   "anyone")` returns the value `4.2`. But `VIEW("bathy:0",
-   "anyone", projection="formatted")` might return
-   `"4.2 m"`. The view-projection is the **access control**
-   and the **formatting** in one. A spreadsheet calls
-   this a **formula chain**. A TTRPG calls it a
-   **perception check**. A neural net calls it a
-   **forward pass through this layer**. A database calls
-   it a **SELECT**.
+   "anyone")` returns the value `4.2`. The VM records who
+   looked. It does not restrict or format by viewer.
 
 5. **TICK** is a clockwork in the corner of the page.
    The clock advances time. When it ticks, all the
@@ -172,7 +159,7 @@ program that has ever been written**. They are also
                     │                                     │
                     │   • • • • •  (cells, named things)  │
                     │   ↓ ↑ ↔ ↕  (links, typed arrows)    │
-                    │   ⇄  ⇄  ⇄   (effects, reversible)    │
+                    │   ⇄  ⇄  ⇄   (effects, recorded)      │
                     │   🔍 🔍      (views, projections)   │
                     │   ⏰           (tick, the clock)     │
                     └─────────────────────────────────────┘
@@ -292,14 +279,11 @@ equivalent:** Gandalf's relationship to the One Ring.
 vm.effect("counter", "inc", "dec");
 ```
 
-EFFECT registers a transformation as the *forward*
-direction (e.g. `inc`) and its **inverse** (e.g. `dec`).
-Once registered, you can call `inc` and it will run. If
-you decide to undo, you can call `dec`. EFFECTs are
-**how time moves forward** in the cell-graph. Without
-EFFECTs, nothing changes.
+EFFECT records the name of a change (e.g. `inc`) and of
+its **inverse** (e.g. `dec`). It runs neither: the cell's
+value stays the same until you `BIND` a new one.
 
-**Spreadsheet equivalent:** paste, with undo. **TTRPG
+**Spreadsheet equivalent:** noting a paste. **TTRPG
 equivalent:** an attack roll, with the parry response.
 **Database equivalent:** BEGIN TRANSACTION, with ROLLBACK.
 
@@ -309,13 +293,8 @@ equivalent:** an attack roll, with the parry response.
 let v = vm.view("bathy:0", "anyone");
 ```
 
-VIEW reads the value at a name, *as a specific viewer*.
-The viewer is part of the API because the same cell can
-look different to different viewers. `VIEW("bathy:0",
-"anyone")` returns the raw value. `VIEW("bathy:0",
-"scientist", projection="formatted")` might return
-`"4.2 m ± 0.1"`. **VIEW is the access control and the
-formatting in one.**
+VIEW reads the value at a name and records who asked.
+Every viewer gets the same value.
 
 **Spreadsheet equivalent:** =A1. **TTRPG equivalent:**
 a perception check. **Database equivalent:** SELECT.
@@ -328,11 +307,9 @@ layer.
 vm.tick(1.0);  // 1 second passes
 ```
 
-TICK is the clock. When the clock ticks, all pending
-EFFECTs run, all subscribers wake up, all views may
-recompute. The cell-graph is **alive** because of TICK.
-Without TICK, the graph is frozen. TICK is the **only
-way to make progress**.
+TICK is the clock. It adds `dt` to the time and records
+the tick. Nothing else runs. A negative or non-finite
+`dt` is refused and returns `false`.
 
 **Spreadsheet equivalent:** pressing F9 (recalculate).
 **TTRPG equivalent:** ending the round. **Database
@@ -343,66 +320,29 @@ optimizer step.
 
 ## The Gold Demo
 
-The `www/index.html` page runs the **gold demo** — all
-8 polyformalisms at once, in the browser. The 8
-polyformalisms are:
-
-1. **The bathy reading** — `BIND("bathy:0", 4.2)` with
-   `LINK("bathy:0", "tide:current", "depends_on")`
-2. **The cell-graph demo** — a 3-node graph that
-   computes `c = a + b` via BIND/LINK/VIEW
-3. **The MUD character** — a `BIND("player:alice", ...)`
-   with `LINK("player:alice", "room:tavern", "in")`
-4. **The spreadsheet cell** — `BIND("A1", 10)`,
-   `BIND("A2", 20)`, `BIND("A3", formula=A1+A2)`, the
-   same as a cell graph
-5. **The TTRPG orc** — `BIND("orc:1", hp=12)`,
-   `EFFECT("orc:1", "take_damage", "heal")` for combat
-6. **The chat agent's memory** — `BIND("memory:0",
-   "User asked about water depth")`,
-   `LINK("memory:0", "memory:1", "follows_from")`
-7. **The bus** — a pub/sub system using BIND as topics,
-   LINK as subscriptions
-8. **The cowboy** — `BIND("cowboy:0", PHI_4)` with
-   `EFFECT("cowboy:0", "promote", "demote")` for model
-   refinement
-
-All 8 run in **one VM** in **one browser tab** in
-**~5ms** of WASM execution time.
+The `www/index.html` page runs a short script in the
+browser: it binds cells for a depth reading, a spreadsheet,
+a character, a boat and a small bus, links them, records an
+effect and some views, ticks once, and prints the counts.
 
 ---
 
 ## Build and Test
 
 ```bash
-# Native tests (5 unit tests + the gold demo)
+# Native tests
 cargo test
 
+# Tests of the JavaScript side
+wasm-pack test --node
+
 # Build the WASM package
-wasm-pack build --target web
+wasm-pack build --target web --out-dir www
 
 # Run the browser demo
 python3 -m http.server 8000 --directory www
 # open http://localhost:8000
 ```
-
----
-
-## Performance
-
-| Runtime | Per-op | Gold demo (8 polyformalisms) | Notes |
-|---------|--------|------------------------------|-------|
-| C       | ~10ns  | ~80µs                        | The fastest, the F/V EILEEN's tablet |
-| Rust    | ~50ns  | ~400µs                       | Production, the cowboy's day job |
-| WASM (this repo) | ~200ns | ~1.6ms | Runs anywhere, browser-tab fast |
-| Python  | ~1µs   | ~8ms                         | The original, prototyping |
-| TypeScript | ~1µs | ~8ms                        | Modern web, agents |
-| Haskell | ~500ns | ~4ms                         | Algebraic, paper writers |
-
-The WASM runtime is ~5-10x slower than the Rust native
-runtime, but **runs anywhere a browser does**. The
-substrate is the same; the cost of crossing the
-JS↔WASM boundary is small.
 
 ---
 
