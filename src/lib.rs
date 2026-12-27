@@ -59,11 +59,17 @@ pub struct QuiltVM {
 }
 
 impl QuiltVM {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// Opcode 1: BIND
     pub fn bind(&mut self, name: &str, value: serde_json::Value) -> &Cell {
-        let cell = Cell { name: name.to_string(), value, immutable: true };
+        let cell = Cell {
+            name: name.to_string(),
+            value,
+            immutable: true,
+        };
         self.cells.insert(name.to_string(), cell);
         self.cells.get(name).unwrap()
     }
@@ -71,8 +77,10 @@ impl QuiltVM {
     /// Opcode 2: LINK
     pub fn link(&mut self, a: &str, b: &str, relation: &str) {
         self.links.push(Link {
-            a: a.to_string(), b: b.to_string(),
-            relation: relation.to_string(), weight: 1.0,
+            a: a.to_string(),
+            b: b.to_string(),
+            relation: relation.to_string(),
+            weight: 1.0,
         });
     }
 
@@ -87,14 +95,20 @@ impl QuiltVM {
 
     /// Opcode 4: VIEW
     pub fn view(&mut self, target: &str, viewer: &str) -> Option<&Cell> {
-        self.views.push(ViewRecord { target: target.to_string(), viewer: viewer.to_string() });
+        self.views.push(ViewRecord {
+            target: target.to_string(),
+            viewer: viewer.to_string(),
+        });
         self.cells.get(target)
     }
 
     /// Opcode 5: TICK
     pub fn tick(&mut self, dt: f64) {
         self.time += dt;
-        self.ticks.push(TickRecord { dt, time: self.time });
+        self.ticks.push(TickRecord {
+            dt,
+            time: self.time,
+        });
     }
 
     pub fn stats(&self) -> serde_json::Value {
@@ -110,7 +124,9 @@ impl QuiltVM {
 
     pub fn reachable(&self, start: &str, relation: Option<&str>) -> Vec<String> {
         let rel = relation.unwrap_or("");
-        let adj: HashMap<&str, Vec<&str>> = self.links.iter()
+        let adj: HashMap<&str, Vec<&str>> = self
+            .links
+            .iter()
             .filter(|l| rel.is_empty() || l.relation == rel)
             .fold(HashMap::new(), |mut m, l| {
                 m.entry(l.a.as_str()).or_default().push(l.b.as_str());
@@ -119,9 +135,13 @@ impl QuiltVM {
         let mut seen = BTreeSet::new();
         let mut stack = vec![start];
         while let Some(cur) = stack.pop() {
-            if !seen.insert(cur.to_string()) { continue; }
+            if !seen.insert(cur.to_string()) {
+                continue;
+            }
             if let Some(nexts) = adj.get(cur) {
-                for n in nexts { stack.push(n); }
+                for n in nexts {
+                    stack.push(n);
+                }
             }
         }
         seen.into_iter().collect()
@@ -199,7 +219,9 @@ mod wasm_bindings {
     #[wasm_bindgen]
     impl WasmQuiltVM {
         #[wasm_bindgen(constructor)]
-        pub fn new() -> Self { Self(QuiltVM::new()) }
+        pub fn new() -> Self {
+            Self(QuiltVM::new())
+        }
 
         #[wasm_bindgen]
         pub fn bind(&mut self, name: &str, value: JsValue) -> Result<(), JsValue> {
@@ -246,7 +268,14 @@ mod wasm_bindings {
 
         #[wasm_bindgen]
         pub fn reachable(&self, start: &str, relation: &str) -> JsValue {
-            let r = self.0.reachable(start, if relation.is_empty() { None } else { Some(relation) });
+            let r = self.0.reachable(
+                start,
+                if relation.is_empty() {
+                    None
+                } else {
+                    Some(relation)
+                },
+            );
             serde_wasm_bindgen::to_value(&r).unwrap()
         }
     }
