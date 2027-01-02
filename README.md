@@ -36,6 +36,49 @@ If you only have **30 seconds**, read the next two sections.
 
 ---
 
+## Use it from Rust (no browser needed)
+
+```toml
+[dependencies]
+quilt-vm-wasm = "0.2"
+serde_json = "1"
+```
+
+```rust
+use quilt_vm_wasm::QuiltVM;
+use serde_json::json;
+
+let mut vm = QuiltVM::new();
+
+vm.bind("depth", json!(4.2)); // BIND: a name and any JSON value
+vm.bind("tide", json!("falling"));
+vm.link("depth", "tide", "depends_on"); // LINK: from, to, kind of link
+vm.effect("depth", "add_offset", "remove_offset"); // EFFECT: notes two names, runs nothing
+
+let cell = vm.view("depth", "helm").unwrap(); // VIEW: what to read, who is asking
+assert_eq!(cell.value, json!(4.2));
+assert!(vm.view("wind", "helm").is_none());
+
+assert!(vm.tick(1.0)); // TICK: moves the clock, runs nothing
+assert!(!vm.tick(-1.0)); // time can't go back
+assert_eq!(vm.time, 1.0); // the clock; vm.time() in JavaScript
+
+// Follow the links: what does "depth" lead to? The start is included.
+assert_eq!(vm.reachable("depth", Some("depends_on")), ["depth", "tide"]);
+assert_eq!(vm.stats()["n_links"], 1);
+```
+
+`reachable` returns a sorted `Vec<String>`; pass `None` to follow every kind of link.
+`stats` returns JSON with `n_cells`, `n_links`, `n_effects`, `n_views`, `n_ticks` and `time`.
+
+`cargo run --example what_depends` follows links to find what a change affects.
+
+**What it is:** a small store of named values, typed links between them, and a log of who
+read what and when. **What it isn't:** it runs no formulas and undoes nothing. Your own
+code does that, using the links to know what to update.
+
+---
+
 ## TL;DR (30 seconds)
 
 A spreadsheet has cells. A TTRPG has characters. A database
@@ -139,10 +182,9 @@ Look at the diagram. Five opcodes:
    looked. It does not restrict or format by viewer.
 
 5. **TICK** is a clockwork in the corner of the page.
-   The clock advances time. When it ticks, all the
-   pending effects run, all the views recalculate, all
-   the subscribers wake up. The tick is the **scheduler**.
-   The cell-graph is alive because of the tick.
+   `TICK(1.0)` adds 1 to the time and records it. In this
+   crate nothing else happens: recalculating, or running an
+   effect, is up to your code.
 
 These five pictures, painted together, are **every
 program that has ever been written**. They are also
@@ -152,7 +194,7 @@ program that has ever been written**. They are also
 
 ## The 5 Opcodes, In One Picture
 
-```
+```text
                     ┌─────────────────────────────────────┐
                     │            THE SUBSTRATE            │
                     │         a cell-graph runtime        │
@@ -211,7 +253,7 @@ The 5 opcodes are a **polyformalism** — the same thing
 in many forms. Here is the 5x5 grid (see Paper 142 for
 the full 7xN grid):
 
-```
+```text
               Rust  C  Python  TypeScript  Haskell  WASM  ...
 BIND           ✓    ✓    ✓       ✓          ✓       ✓   ← you are here
 LINK           ✓    ✓    ✓       ✓          ✓       ✓
@@ -243,14 +285,14 @@ code that runs everywhere**.
 
 ### BIND — make a thing
 
-```rust
+```rust,ignore
 vm.bind("bathy:0", serde_json::json!(4.2));
 ```
 
 BIND puts a value at a name. The name is a string. The
 value is anything JSON-serializable. The cell exists
-until you TICK it past its lifetime (GC) or you drop
-the VM. BIND is **the only way to create a cell**. There
+until you drop the VM. Binding the same name again
+replaces the value. BIND is **the only way to create a cell**. There
 is no "pre-existing" cell; everything is BIND.
 
 **Spreadsheet equivalent:** typing `4.2` into cell A1.
@@ -260,7 +302,7 @@ is no "pre-existing" cell; everything is BIND.
 
 ### LINK — connect two things
 
-```rust
+```rust,ignore
 vm.link("bathy:0", "tide:current", "depends_on");
 ```
 
@@ -275,7 +317,7 @@ equivalent:** Gandalf's relationship to the One Ring.
 
 ### EFFECT — change a thing, with an inverse
 
-```rust
+```rust,ignore
 vm.effect("counter", "inc", "dec");
 ```
 
@@ -289,7 +331,7 @@ equivalent:** an attack roll, with the parry response.
 
 ### VIEW — read a thing, as a viewer
 
-```rust
+```rust,ignore
 let v = vm.view("bathy:0", "anyone");
 ```
 
@@ -303,7 +345,7 @@ layer.
 
 ### TICK — advance time
 
-```rust
+```rust,ignore
 vm.tick(1.0);  // 1 second passes
 ```
 
