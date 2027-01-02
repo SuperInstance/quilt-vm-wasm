@@ -61,11 +61,15 @@ assert!(vm.view("wind", "helm").is_none());
 
 assert!(vm.tick(1.0)); // TICK: moves the clock, runs nothing
 assert!(!vm.tick(-1.0)); // time can't go back
+assert_eq!(vm.time, 1.0); // the clock; vm.time() in JavaScript
 
 // Follow the links: what does "depth" lead to? The start is included.
 assert_eq!(vm.reachable("depth", Some("depends_on")), ["depth", "tide"]);
 assert_eq!(vm.stats()["n_links"], 1);
 ```
+
+`reachable` returns a sorted `Vec<String>`; pass `None` to follow every kind of link.
+`stats` returns JSON with `n_cells`, `n_links`, `n_effects`, `n_views`, `n_ticks` and `time`.
 
 `cargo run --example what_depends` follows links to find what a change affects.
 
